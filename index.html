@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="uk" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>СИСТЕМА МОНІТОРИНГУ // Публічна мапа</title>
+
+    <!-- Google Fonts: Exo 2 & IBM Plex Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <!-- MapLibre GL JS CSS -->
+    <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+
+    <!-- Власна таблиця стилів -->
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="page-public">
+
+    <!-- Контейнер карти -->
+    <div id="map" role="application" aria-label="Інтерактивна карта моніторингу"></div>
+
+    <!-- ВЕРХНЯ ПАНЕЛЬ (HEADER HUD) -->
+    <header class="hud-header hud-panel">
+        <div class="hud-brand">
+            <span class="brand-indicator" aria-hidden="true"></span>
+            <h1 class="hud-title">СИСТЕМА МОНІТОРИНГУ // НАВЧАЛЬНИЙ СТЕНД</h1>
+            <span class="mode-badge mode-badge--public">ПУБЛІЧНА МАПА</span>
+        </div>
+
+        <div class="hud-header-right">
+            <!-- Годинники реального часу -->
+            <div class="hud-clocks" aria-label="Поточний час">
+                <div class="clock-item">
+                    <span class="clock-label">Київ</span>
+                    <span class="clock-value" id="clock-kyiv">--:--:--</span>
+                </div>
+                <span class="clock-divider" aria-hidden="true"></span>
+                <div class="clock-item">
+                    <span class="clock-label">UTC</span>
+                    <span class="clock-value" id="clock-utc">--:--:--</span>
+                </div>
+            </div>
+
+            <!-- Статус P2P-з'єднання -->
+            <div class="p2p-status" title="Статус мережевого каналу">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>ОФЛАЙН / ОЧІКУВАННЯ</span>
+            </div>
+
+            <!-- Перемикач теми -->
+            <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Перемкнути тему карти">
+                <span class="theme-icon" id="theme-toggle-icon"></span>
+                <span id="theme-toggle-label">Темна мапа</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- НИЖНЯ ПАНЕЛЬ (FOOTER HUD) -->
+    <footer class="hud-footer hud-panel">
+        <div class="hud-footer-left">
+            <div class="telemetry-group">
+                <span class="telemetry-label">DEC</span>
+                <span id="coords-dec">48.5000° N, 31.4000° E</span>
+            </div>
+            <span class="telemetry-divider telemetry-dms" aria-hidden="true"></span>
+            <div class="telemetry-group telemetry-dms">
+                <span class="telemetry-label">DMS</span>
+                <span id="coords-dms">48°30'00.0" N, 031°24'00.0" E</span>
+            </div>
+        </div>
+
+        <div class="hud-footer-center">
+            <div class="telemetry-group">
+                <span class="telemetry-label">ZOOM</span>
+                <span id="map-zoom">5.80</span>
+            </div>
+        </div>
+
+        <div class="hud-footer-right">
+            <div class="hud-attribution">
+                Картографічні дані: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>,
+                стиль © <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>
+            </div>
+        </div>
+    </footer>
+
+    <!-- MapLibre GL JS -->
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+    <!-- Спільний модуль системи -->
+    <script src="js/map-core.js"></script>
+</body>
+</html>
