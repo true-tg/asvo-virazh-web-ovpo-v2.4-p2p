@@ -5,23 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>СИСТЕМА МОНІТОРИНГУ // Публічна мапа</title>
 
-    <!-- Google Fonts: Exo 2 & IBM Plex Mono -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-
-    <!-- MapLibre GL JS CSS -->
     <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
-
-    <!-- Власна таблиця стилів -->
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body class="page-public">
 
-    <!-- Контейнер карти -->
     <div id="map" role="application" aria-label="Інтерактивна карта моніторингу"></div>
 
-    <!-- ВЕРХНЯ ПАНЕЛЬ (HEADER HUD) -->
     <header class="hud-header hud-panel">
         <div class="hud-brand">
             <span class="brand-indicator" aria-hidden="true"></span>
@@ -30,7 +23,6 @@
         </div>
 
         <div class="hud-header-right">
-            <!-- Годинники реального часу -->
             <div class="hud-clocks" aria-label="Поточний час">
                 <div class="clock-item">
                     <span class="clock-label">Київ</span>
@@ -43,13 +35,15 @@
                 </div>
             </div>
 
-            <!-- Статус P2P-з'єднання -->
             <div class="p2p-status" title="Статус мережевого каналу">
                 <span class="status-dot" aria-hidden="true"></span>
                 <span>ОФЛАЙН / ОЧІКУВАННЯ</span>
             </div>
 
-            <!-- Перемикач теми -->
+            <button type="button" class="hud-btn" id="labels-toggle" aria-label="Показати або приховати формуляри цілей">
+                <span id="labels-toggle-text">Формуляри: ВКЛ</span>
+            </button>
+
             <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Перемкнути тему карти">
                 <span class="theme-icon" id="theme-toggle-icon"></span>
                 <span id="theme-toggle-label">Темна мапа</span>
@@ -57,7 +51,6 @@
         </div>
     </header>
 
-    <!-- НИЖНЯ ПАНЕЛЬ (FOOTER HUD) -->
     <footer class="hud-footer hud-panel">
         <div class="hud-footer-left">
             <div class="telemetry-group">
@@ -86,9 +79,9 @@
         </div>
     </footer>
 
-    <!-- MapLibre GL JS -->
     <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-    <!-- Спільний модуль системи -->
+    <script src="js/math-physics.js"></script>
+    <script src="js/targets-renderer.js"></script>
     <script src="js/map-core.js"></script>
 </body>
 </html>
