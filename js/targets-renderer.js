@@ -1,541 +1,740 @@
 /**
  * ============================================================================
  * СИСТЕМА МОНІТОРИНГУ // НАВЧАЛЬНИЙ СТЕНД
- * Етап 2: Модуль рендерингу цілей, іконок, трас та формулярів
+ * Етап 3: Модуль інтерактивного пульта оператора та інструментів навігації
  * ============================================================================
  */
 
 (function (global) {
     'use strict';
 
-    const ICON_CONFIG = {
-        kab: { url: 'assets/icons/kab.png', label: 'КАБ', color: '#d97706' },
-        aircraft: { url: 'assets/icons/aircraft.png', label: 'Авіація', color: '#0284c7' },
-        uav: { url: 'assets/icons/uav.png', label: 'БПЛА', color: '#dc2626' },
-        missile: { url: 'assets/icons/missile.png', label: 'Ракета', color: '#b91c1c' }
+    const TYPE_DEFAULTS = {
+        uav: { label: 'БПЛА', speed: 185, altitude: 1200 },
+        missile: { label: 'Ракета', speed: 850, altitude: 180 },
+        aircraft: { label: 'Авіація', speed: 600, altitude: 6200 },
+        kab: { label: 'КАБ / Аеростат', speed: 600, altitude: 4500 }
     };
 
-    const SOURCES = {
-        history: 'targets-history-source',
-        vector: 'targets-vector-source',
-        points: 'targets-points-source'
+    const STATUS_LABELS = {
+        active: 'В повітрі (Активна)',
+        priority: 'Пріоритетна загроза',
+        friendly: 'Заборона роботи (Свій)',
+        destroyed: 'Ціль знищена / втрачена'
     };
 
-    const LAYERS = {
-        history: 'targets-history-layer',
-        vector: 'targets-vector-layer',
-        icons: 'targets-icons-layer',
-        labels: 'targets-labels-layer'
-    };
+    const RULER_SOURCE = 'ruler-source';
+    const RULER_LINE_LAYER = 'ruler-line-layer';
+    const RULER_POINTS_LAYER = 'ruler-points-layer';
+
+    const DRAFT_SOURCE = 'draft-target-source';
+    const DRAFT_LINE_LAYER = 'draft-target-line-layer';
+    const DRAFT_POINT_LAYER = 'draft-target-point-layer';
 
     let mapInstance = null;
-    let activeTargets = [];
-    let labelsVisible = true;
-    let animationTimer = null;
-    let selectedPopup = null;
-    let iconsLoaded = false;
+    let isOperatorPage = false;
+
+    // Стан режимів
+    let activeTool = null; // null | 'add-target' | 'ruler'
+    let draftState = { step: 0, startLngLat: null, endLngLat: null, heading: 0, type: 'uav' };
+    let rulerState = { step: 0, pointA: null, pointB: null };
+    let rulerPopup = null;
+    let draftPopup = null;
+    let selectedTargetId = null;
+    let scoreboardFilter = 'all';
+    let scoreboardTimer = null;
 
     /**
-     * Формує резервну іконку на Canvas, якщо PNG ще не додано в assets/icons/
+     * Обчислює початковий азимут (0-359°) між двома точками
      */
-    function createFallbackIcon(type) {
-        const size = 48;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        const cx = size / 2;
-        const cy = size / 2;
+    function calculateBearing(lat1, lng1, lat2, lng2) {
+        const toRad = global.MathPhysics.toRad;
+        const toDeg = global.MathPhysics.toDeg;
+        const φ1 = toRad(lat1);
+        const φ2 = toRad(lat2);
+        const Δλ = toRad(lng2 - lng1);
 
-        ctx.clearRect(0, 0, size, size);
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.strokeStyle = '#1f2937';
-        ctx.fillStyle = '#ffffff';
-        ctx.lineWidth = 2.5;
-        ctx.lineJoin = 'round';
-
-        if (type === 'kab') {
-            ctx.beginPath();
-            ctx.ellipse(0, -4, 6, 13, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
-            ctx.fillRect(-4, 9, 8, 7);
-            ctx.strokeRect(-4, 9, 8, 7);
-        } else if (type === 'aircraft') {
-            ctx.beginPath();
-            ctx.moveTo(0, -18);
-            ctx.lineTo(4, -5);
-            ctx.lineTo(17, 4);
-            ctx.lineTo(17, 8);
-            ctx.lineTo(4, 3);
-            ctx.lineTo(4, 12);
-            ctx.lineTo(9, 16);
-            ctx.lineTo(9, 19);
-            ctx.lineTo(0, 16);
-            ctx.lineTo(-9, 19);
-            ctx.lineTo(-9, 16);
-            ctx.lineTo(-4, 12);
-            ctx.lineTo(-4, 3);
-            ctx.lineTo(-17, 8);
-            ctx.lineTo(-17, 4);
-            ctx.lineTo(-4, -5);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-        } else if (type === 'uav') {
-            ctx.beginPath();
-            ctx.moveTo(0, -16);
-            ctx.lineTo(3, -8);
-            ctx.lineTo(15, 11);
-            ctx.lineTo(0, 7);
-            ctx.lineTo(-15, 11);
-            ctx.lineTo(-3, -8);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-        } else {
-            ctx.beginPath();
-            ctx.moveTo(0, -19);
-            ctx.lineTo(3, -10);
-            ctx.lineTo(3, 1);
-            ctx.lineTo(11, 8);
-            ctx.lineTo(3, 9);
-            ctx.lineTo(6, 16);
-            ctx.lineTo(0, 13);
-            ctx.lineTo(-6, 16);
-            ctx.lineTo(-3, 9);
-            ctx.lineTo(-11, 8);
-            ctx.lineTo(-3, 1);
-            ctx.lineTo(-3, -10);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-        }
-
-        ctx.restore();
-        return ctx.getImageData(0, 0, size, size);
+        const y = Math.sin(Δλ) * Math.cos(φ2);
+        const x = Math.cos(φ1) * Math.sin(φ2) -
+            Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+        const θ = Math.atan2(y, x);
+        return global.MathPhysics.normalizeHeading(toDeg(θ));
     }
 
     /**
-     * Завантажує PNG-іконки в MapLibre GL JS (працює після кожного setStyle)
+     * Повертає наступний вільний 4-значний тактичний номер (напр. 0105)
      */
-    async function loadAllIcons(map) {
-        const entries = Object.entries(ICON_CONFIG);
-        await Promise.all(
-            entries.map(async ([key, cfg]) => {
-                if (map.hasImage(key)) return;
-                try {
-                    const response = await map.loadImage(cfg.url);
-                    if (response && response.data && !map.hasImage(key)) {
-                        map.addImage(key, response.data);
-                    }
-                } catch (_) {
-                    if (!map.hasImage(key)) {
-                        map.addImage(key, createFallbackIcon(key));
-                    }
-                }
-            })
-        );
-        iconsLoaded = true;
-    }
-
-    /**
-     * Повертає кольори шарів залежно від поточної теми
-     */
-    function getThemeColors() {
-        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-        return {
-            historyLine: isDark ? 'rgba(88, 166, 255, 0.72)' : 'rgba(9, 105, 218, 0.65)',
-            vectorLine: isDark ? 'rgba(248, 113, 113, 0.85)' : 'rgba(220, 38, 38, 0.8)',
-            labelText: isDark ? '#e6edf3' : '#1a1f26',
-            labelHalo: isDark ? 'rgba(11, 15, 20, 0.92)' : 'rgba(255, 255, 255, 0.94)'
-        };
-    }
-
-    /**
-     * Будує GeoJSON FeatureCollection для історії, векторів та точок цілей
-     */
-    function buildGeoJsonData(now) {
-        const historyFeatures = [];
-        const vectorFeatures = [];
-        const pointFeatures = [];
-
-        activeTargets.forEach((target) => {
-            const currentPos = global.MathPhysics.calculateCurrentPosition(target, now);
-            const vectorLine = global.MathPhysics.calculateExtrapolationLine(target, 5, now);
-
-            const originPos = Array.isArray(target.origin)
-                ? target.origin
-                : [target.lng, target.lat];
-
-            // Історична траса ("хвіст")
-            const pathCoords = Array.isArray(target.history) && target.history.length > 0
-                ? [...target.history, currentPos]
-                : [originPos, currentPos];
-
-            historyFeatures.push({
-                type: 'Feature',
-                properties: { id: target.id, type: target.type },
-                geometry: { type: 'LineString', coordinates: pathCoords }
-            });
-
-            // Прогнозований вектор на 5 хвилин вперед
-            vectorFeatures.push({
-                type: 'Feature',
-                properties: { id: target.id, type: target.type },
-                geometry: { type: 'LineString', coordinates: vectorLine }
-            });
-
-            // Точка та формуляр цілі
-            const typeLabel = ICON_CONFIG[target.type] ? ICON_CONFIG[target.type].label : target.type.toUpperCase();
-            const labelText = `${target.id} • ${typeLabel}\nH:${target.altitude}м V:${target.speed} К:${Math.round(target.heading)}°`;
-
-            pointFeatures.push({
-                type: 'Feature',
-                properties: {
-                    id: target.id,
-                    type: target.type,
-                    typeLabel,
-                    speed: target.speed,
-                    heading: target.heading,
-                    altitude: target.altitude,
-                    detectedAt: target.detectedAt || '',
-                    lng: currentPos[0],
-                    lat: currentPos[1],
-                    labelText
-                },
-                geometry: { type: 'Point', coordinates: currentPos }
-            });
+    function getNextTargetNumber() {
+        const targets = global.TargetsRenderer ? global.TargetsRenderer.getTargets() : [];
+        let maxNum = 100;
+        targets.forEach((t) => {
+            const parsed = parseInt(String(t.id).replace(/\D/g, ''), 10);
+            if (!Number.isNaN(parsed) && parsed > maxNum) {
+                maxNum = parsed;
+            }
         });
-
-        return {
-            history: { type: 'FeatureCollection', features: historyFeatures },
-            vector: { type: 'FeatureCollection', features: vectorFeatures },
-            points: { type: 'FeatureCollection', features: pointFeatures }
-        };
+        return `№${String(maxNum + 1).padStart(4, '0')}`;
     }
 
     /**
-     * Створює або відновлює GeoJSON-джерела та шари на карті
+     * Додає або оновлює допоміжні шари для лінійки та чернетки нової цілі
      */
-    async function ensureLayers(map) {
-        await loadAllIcons(map);
-        const colors = getThemeColors();
-        const data = buildGeoJsonData(Date.now());
-
-        if (!map.getSource(SOURCES.history)) {
-            map.addSource(SOURCES.history, { type: 'geojson', data: data.history });
+    function ensureOverlayLayers(map) {
+        if (!map.getSource(RULER_SOURCE)) {
+            map.addSource(RULER_SOURCE, {
+                type: 'geojson',
+                data: { type: 'FeatureCollection', features: [] }
+            });
         }
-        if (!map.getSource(SOURCES.vector)) {
-            map.addSource(SOURCES.vector, { type: 'geojson', data: data.vector });
-        }
-        if (!map.getSource(SOURCES.points)) {
-            map.addSource(SOURCES.points, { type: 'geojson', data: data.points });
-        }
-
-        // 1. Суцільна тонка лінія пройденого шляху
-        if (!map.getLayer(LAYERS.history)) {
+        if (!map.getLayer(RULER_LINE_LAYER)) {
             map.addLayer({
-                id: LAYERS.history,
+                id: RULER_LINE_LAYER,
                 type: 'line',
-                source: SOURCES.history,
-                layout: { 'line-cap': 'round', 'line-join': 'round' },
+                source: RULER_SOURCE,
+                filter: ['==', '$type', 'LineString'],
                 paint: {
-                    'line-color': colors.historyLine,
-                    'line-width': 2
+                    'line-color': '#f59e0b',
+                    'line-width': 2.2,
+                    'line-dasharray': [2, 2]
+                }
+            });
+        }
+        if (!map.getLayer(RULER_POINTS_LAYER)) {
+            map.addLayer({
+                id: RULER_POINTS_LAYER,
+                type: 'circle',
+                source: RULER_SOURCE,
+                filter: ['==', '$type', 'Point'],
+                paint: {
+                    'circle-radius': 5,
+                    'circle-color': '#f59e0b',
+                    'circle-stroke-width': 2,
+                    'circle-stroke-color': '#ffffff'
                 }
             });
         }
 
-        // 2. Пунктирний вектор прогнозу на 5 хв
-        if (!map.getLayer(LAYERS.vector)) {
+        if (!map.getSource(DRAFT_SOURCE)) {
+            map.addSource(DRAFT_SOURCE, {
+                type: 'geojson',
+                data: { type: 'FeatureCollection', features: [] }
+            });
+        }
+        if (!map.getLayer(DRAFT_LINE_LAYER)) {
             map.addLayer({
-                id: LAYERS.vector,
+                id: DRAFT_LINE_LAYER,
                 type: 'line',
-                source: SOURCES.vector,
-                layout: { 'line-cap': 'round' },
+                source: DRAFT_SOURCE,
+                filter: ['==', '$type', 'LineString'],
                 paint: {
-                    'line-color': colors.vectorLine,
-                    'line-width': 1.6,
+                    'line-color': '#0969da',
+                    'line-width': 2,
                     'line-dasharray': [3, 3]
                 }
             });
         }
-
-        // 3. Іконка цілі, повернена за курсом
-        if (!map.getLayer(LAYERS.icons)) {
+        if (!map.getLayer(DRAFT_POINT_LAYER)) {
             map.addLayer({
-                id: LAYERS.icons,
-                type: 'symbol',
-                source: SOURCES.points,
-                layout: {
-                    'icon-image': ['get', 'type'],
-                    'icon-size': 0.78,
-                    'icon-rotate': ['get', 'heading'],
-                    'icon-rotation-alignment': 'map',
-                    'icon-allow-overlap': true,
-                    'icon-ignore-placement': true
-                }
-            });
-        }
-
-        // 4. Тактичні формуляри цілей (виноски)
-        if (!map.getLayer(LAYERS.labels)) {
-            map.addLayer({
-                id: LAYERS.labels,
-                type: 'symbol',
-                source: SOURCES.points,
-                layout: {
-                    'visibility': labelsVisible ? 'visible' : 'none',
-                    'text-field': ['get', 'labelText'],
-                    'text-font': ['Noto Sans Regular'],
-                    'text-size': 11,
-                    'text-line-height': 1.25,
-                    'text-anchor': 'left',
-                    'text-offset': [1.6, 0],
-                    'text-justify': 'left',
-                    'text-allow-overlap': true,
-                    'text-ignore-placement': true
-                },
+                id: DRAFT_POINT_LAYER,
+                type: 'circle',
+                source: DRAFT_SOURCE,
+                filter: ['==', '$type', 'Point'],
                 paint: {
-                    'text-color': colors.labelText,
-                    'text-halo-color': colors.labelHalo,
-                    'text-halo-width': 2
+                    'circle-radius': 6,
+                    'circle-color': '#0969da',
+                    'circle-stroke-width': 2,
+                    'circle-stroke-color': '#ffffff'
                 }
             });
         }
-
-        bindMapInteractions(map);
     }
 
     /**
-     * Підключає клік по цілі для відкриття спливаючої картки-формуляра
+     * Перемикає активний інструмент ('add-target', 'ruler' або null)
      */
-    let interactionsBound = false;
-    function bindMapInteractions(map) {
-        if (interactionsBound) return;
-        interactionsBound = true;
+    function setActiveTool(tool) {
+        if (activeTool === tool) {
+            tool = null;
+        }
 
-        map.on('mouseenter', LAYERS.icons, () => {
-            map.getCanvas().style.cursor = 'pointer';
-        });
+        // Якщо вимикаємо лінійку — очищаємо вимір
+        if (activeTool === 'ruler' && tool !== 'ruler') {
+            clearRuler();
+        }
+        // Якщо вимикаємо додавання цілі — очищаємо чернетку
+        if (activeTool === 'add-target' && tool !== 'add-target') {
+            clearDraft();
+            closeInspector();
+        }
 
-        map.on('mouseleave', LAYERS.icons, () => {
-            map.getCanvas().style.cursor = '';
-        });
+        activeTool = tool;
+        if (mapInstance) {
+            mapInstance.getCanvas().style.cursor = tool ? 'crosshair' : '';
+        }
 
-        map.on('click', LAYERS.icons, (e) => {
-            if (!e.features || !e.features.length) return;
-            const feature = e.features[0];
-            const props = feature.properties;
-            const coords = feature.geometry.coordinates.slice();
+        const addBtn = document.getElementById('btn-add-target');
+        if (addBtn) addBtn.classList.toggle('tool-btn--selected', activeTool === 'add-target');
 
-            if (selectedPopup) {
-                selectedPopup.remove();
-            }
+        const rulerBtn = document.getElementById('btn-ruler-toggle');
+        if (rulerBtn) rulerBtn.classList.toggle('hud-btn--active', activeTool === 'ruler');
+
+        const rulerSideBtn = document.getElementById('btn-ruler-sidebar');
+        if (rulerSideBtn) rulerSideBtn.classList.toggle('tool-btn--selected', activeTool === 'ruler');
+
+        if (activeTool === 'add-target') {
+            draftState = { step: 0, startLngLat: null, endLngLat: null, heading: 0, type: 'uav' };
+            if (global.TargetsRenderer) global.TargetsRenderer.setSelectedTarget(null);
+            selectedTargetId = null;
+        }
+    }
+
+    /**
+     * Очищає візуалізацію лінійки
+     */
+    function clearRuler() {
+        rulerState = { step: 0, pointA: null, pointB: null };
+        if (rulerPopup) {
+            rulerPopup.remove();
+            rulerPopup = null;
+        }
+        if (mapInstance && mapInstance.getSource(RULER_SOURCE)) {
+            mapInstance.getSource(RULER_SOURCE).setData({ type: 'FeatureCollection', features: [] });
+        }
+    }
+
+    /**
+     * Оновлює лінію та підказку лінійки
+     */
+    function renderRuler(ptA, ptB) {
+        if (!mapInstance || !mapInstance.getSource(RULER_SOURCE)) return;
+        const features = [];
+        if (ptA) {
+            features.push({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [ptA.lng, ptA.lat] }
+            });
+        }
+        if (ptA && ptB) {
+            features.push({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [ptB.lng, ptB.lat] }
+            });
+            features.push({
+                type: 'Feature',
+                geometry: {
+                    type: 'LineString',
+                    coordinates: [[ptA.lng, ptA.lat], [ptB.lng, ptB.lat]]
+                }
+            });
+
+            const distKm = global.MathPhysics.haversineDistanceKm(ptA.lat, ptA.lng, ptB.lat, ptB.lng);
+            const fwdAz = Math.round(calculateBearing(ptA.lat, ptA.lng, ptB.lat, ptB.lng));
+            const revAz = (fwdAz + 180) % 360;
+            const midLng = (ptA.lng + ptB.lng) / 2;
+            const midLat = (ptA.lat + ptB.lat) / 2;
 
             const html = `
-                <div class="target-popup">
-                    <div class="target-popup-header">
-                        <span class="target-popup-id">${props.id}</span>
-                        <span class="target-popup-type">${props.typeLabel}</span>
-                    </div>
-                    <div class="target-popup-body mono">
-                        <div><span>Координати:</span> <strong>${Number(coords[1]).toFixed(4)}° N, ${Number(coords[0]).toFixed(4)}° E</strong></div>
-                        <div><span>Висота:</span> <strong>${props.altitude} м</strong></div>
-                        <div><span>Швидкість:</span> <strong>${props.speed} км/год</strong></div>
-                        <div><span>Курс:</span> <strong>${Math.round(Number(props.heading))}°</strong></div>
-                        <div><span>Виявлено:</span> <strong>${props.detectedAt || '—'}</strong></div>
-                    </div>
+                <div class="ruler-badge mono">
+                    <div><strong>${distKm.toFixed(1)} км</strong></div>
+                    <div>Прям: ${fwdAz}° • Звор: ${revAz}°</div>
                 </div>
             `;
 
-            selectedPopup = new maplibregl.Popup({
-                closeButton: true,
-                closeOnClick: true,
-                offset: 18,
-                className: 'osint-popup-container'
-            })
-                .setLngLat(coords)
-                .setHTML(html)
-                .addTo(map);
+            if (!rulerPopup) {
+                rulerPopup = new maplibregl.Popup({
+                    closeButton: false,
+                    closeOnClick: false,
+                    className: 'osint-mini-popup'
+                }).addTo(mapInstance);
+            }
+            rulerPopup.setLngLat([midLng, midLat]).setHTML(html);
+        }
+
+        mapInstance.getSource(RULER_SOURCE).setData({
+            type: 'FeatureCollection',
+            features
         });
     }
 
     /**
-     * Оновлює GeoJSON-джерела новими координатами
+     * Очищає чернетку нової цілі
      */
-    function updateFrame() {
-        if (!mapInstance || !iconsLoaded) return;
-
-        const srcHistory = mapInstance.getSource(SOURCES.history);
-        const srcVector = mapInstance.getSource(SOURCES.vector);
-        const srcPoints = mapInstance.getSource(SOURCES.points);
-        if (!srcHistory || !srcVector || !srcPoints) return;
-
-        const data = buildGeoJsonData(Date.now());
-        srcHistory.setData(data.history);
-        srcVector.setData(data.vector);
-        srcPoints.setData(data.points);
-    }
-
-    /**
-     * Запускає цикл оновлення позицій (кожні 500 мс)
-     */
-    function startAnimationLoop() {
-        if (animationTimer) return;
-        animationTimer = setInterval(updateFrame, 500);
-    }
-
-    /**
-     * Вмикає або вимикає видимість формулярів цілей
-     */
-    function setLabelsVisibility(visible) {
-        labelsVisible = Boolean(visible);
-        if (mapInstance && mapInstance.getLayer(LAYERS.labels)) {
-            mapInstance.setLayoutProperty(
-                LAYERS.labels,
-                'visibility',
-                labelsVisible ? 'visible' : 'none'
-            );
+    function clearDraft() {
+        draftState = { step: 0, startLngLat: null, endLngLat: null, heading: 0, type: 'uav' };
+        if (draftPopup) {
+            draftPopup.remove();
+            draftPopup = null;
         }
-
-        const btnLabel = document.getElementById('labels-toggle-text');
-        if (btnLabel) {
-            btnLabel.textContent = labelsVisible ? 'Формуляри: ВКЛ' : 'Формуляри: ВИКЛ';
+        if (mapInstance && mapInstance.getSource(DRAFT_SOURCE)) {
+            mapInstance.getSource(DRAFT_SOURCE).setData({ type: 'FeatureCollection', features: [] });
         }
     }
 
     /**
-     * Завантажує масив цілей на карту
+     * Оновлює чернетку лінії курсу на карті
      */
-    function setTargets(targetsArray) {
-        activeTargets = Array.isArray(targetsArray) ? targetsArray : [];
-        if (selectedPopup && activeTargets.length === 0) {
-            selectedPopup.remove();
-            selectedPopup = null;
+    function renderDraft(startPt, endPt) {
+        if (!mapInstance || !mapInstance.getSource(DRAFT_SOURCE)) return;
+        const features = [];
+        if (startPt) {
+            features.push({
+                type: 'Feature',
+                geometry: { type: 'Point', coordinates: [startPt.lng, startPt.lat] }
+            });
         }
-        updateFrame();
-    }
+        if (startPt && endPt) {
+            features.push({
+                type: 'Feature',
+                geometry: {
+                    type: 'LineString',
+                    coordinates: [[startPt.lng, startPt.lat], [endPt.lng, endPt.lat]]
+                }
+            });
+            const heading = Math.round(calculateBearing(startPt.lat, startPt.lng, endPt.lat, endPt.lng));
+            draftState.heading = heading;
 
-    /**
-     * Очищає всі цілі з карти
-     */
-    function clearTargets() {
-        setTargets([]);
-    }
+            const headingInput = document.getElementById('inp-target-heading');
+            if (headingInput) headingInput.value = heading;
 
-    /**
-     * Генерує тестовий сценарій з 4 різними цілями
-     */
-    function loadTestScenario() {
-        const now = Date.now();
-        const detectedStr = new Intl.DateTimeFormat('uk-UA', {
-            timeZone: 'Europe/Kyiv',
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-            hour12: false
-        }).format(new Date(now));
-
-        const testTargets = [
-            {
-                id: '№0101',
-                type: 'uav',
-                lat: 51.35,
-                lng: 31.30,
-                origin: [31.55, 51.90],
-                speed: 180,
-                heading: 205,
-                altitude: 1200,
-                updatedAt: now,
-                detectedAt: detectedStr
-            },
-            {
-                id: '№0102',
-                type: 'missile',
-                lat: 46.75,
-                lng: 32.10,
-                origin: [32.70, 46.15],
-                speed: 850,
-                heading: 318,
-                altitude: 180,
-                updatedAt: now,
-                detectedAt: detectedStr
-            },
-            {
-                id: '№0103',
-                type: 'kab',
-                lat: 49.40,
-                lng: 37.35,
-                origin: [38.05, 49.65],
-                speed: 600,
-                heading: 248,
-                altitude: 4500,
-                updatedAt: now,
-                detectedAt: detectedStr
-            },
-            {
-                id: '№0104',
-                type: 'aircraft',
-                lat: 48.20,
-                lng: 28.40,
-                origin: [27.30, 47.65],
-                speed: 220,
-                heading: 42,
-                altitude: 6200,
-                updatedAt: now,
-                detectedAt: detectedStr
+            const html = `<div class="ruler-badge mono">Курс: <strong>${heading}°</strong></div>`;
+            if (!draftPopup) {
+                draftPopup = new maplibregl.Popup({
+                    closeButton: false,
+                    closeOnClick: false,
+                    offset: 10,
+                    className: 'osint-mini-popup'
+                }).addTo(mapInstance);
             }
-        ];
+            draftPopup.setLngLat([endPt.lng, endPt.lat]).setHTML(html);
+        }
 
-        setTargets(testTargets);
+        mapInstance.getSource(DRAFT_SOURCE).setData({
+            type: 'FeatureCollection',
+            features
+        });
     }
 
     /**
-     * Ініціалізує рендерер на екземплярі карти MapLibre GL JS
+     * Закриває праву панель-інспектор
+     */
+    function closeInspector() {
+        const panel = document.getElementById('operator-inspector');
+        if (panel) panel.classList.add('hidden');
+        selectedTargetId = null;
+        if (global.TargetsRenderer) {
+            global.TargetsRenderer.setSelectedTarget(null);
+        }
+    }
+
+    /**
+     * Відкриває інспектор для створення нової цілі
+     */
+    function openCreateInspector(startLngLat, initialHeading) {
+        const panel = document.getElementById('operator-inspector');
+        if (!panel) return;
+
+        const nextId = getNextTargetNumber();
+        const def = TYPE_DEFAULTS[draftState.type] || TYPE_DEFAULTS.uav;
+
+        panel.innerHTML = `
+            <div class="inspector-header">
+                <span class="inspector-title">Створення повітряного об'єкта</span>
+                <button type="button" class="inspector-close" id="btn-inspector-close" aria-label="Закрити">&times;</button>
+            </div>
+            <div class="inspector-body">
+                <div class="form-row">
+                    <label for="inp-target-id">Тактичний номер</label>
+                    <input type="text" id="inp-target-id" class="hud-input mono" value="${nextId}">
+                </div>
+
+                <div class="form-row">
+                    <label>Тип цілі</label>
+                    <div class="type-selector-grid">
+                        <button type="button" class="type-chip ${draftState.type === 'uav' ? 'active' : ''}" data-type="uav">БПЛА</button>
+                        <button type="button" class="type-chip ${draftState.type === 'missile' ? 'active' : ''}" data-type="missile">Ракета</button>
+                        <button type="button" class="type-chip ${draftState.type === 'aircraft' ? 'active' : ''}" data-type="aircraft">Авіація</button>
+                        <button type="button" class="type-chip ${draftState.type === 'kab' ? 'active' : ''}" data-type="kab">КАБ</button>
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="form-row">
+                        <label for="inp-target-count">Склад (к-сть)</label>
+                        <input type="number" id="inp-target-count" class="hud-input mono" min="1" max="50" value="1">
+                    </div>
+                    <div class="form-row">
+                        <label for="inp-target-heading">Курс (°)</label>
+                        <input type="number" id="inp-target-heading" class="hud-input mono" min="0" max="359" value="${Math.round(initialHeading)}">
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="form-row">
+                        <label for="inp-target-alt">Висота (м)</label>
+                        <input type="number" id="inp-target-alt" class="hud-input mono" min="0" step="50" value="${def.altitude}">
+                    </div>
+                    <div class="form-row">
+                        <label for="inp-target-speed">Швидкість (км/год)</label>
+                        <input type="number" id="inp-target-speed" class="hud-input mono" min="0" step="5" value="${def.speed}">
+                    </div>
+                </div>
+
+                <div class="form-hint mono">
+                    Точка: ${startLngLat.lat.toFixed(4)}° N, ${startLngLat.lng.toFixed(4)}° E
+                </div>
+
+                <div class="inspector-actions">
+                    <button type="button" class="tool-btn tool-btn--active" id="btn-create-confirm">Видати на планшет</button>
+                    <button type="button" class="tool-btn tool-btn--danger" id="btn-create-cancel">Скасувати</button>
+                </div>
+            </div>
+        `;
+
+        panel.classList.remove('hidden');
+
+        document.getElementById('btn-inspector-close').addEventListener('click', () => {
+            clearDraft();
+            setActiveTool(null);
+        });
+
+        document.getElementById('btn-create-cancel').addEventListener('click', () => {
+            clearDraft();
+            setActiveTool(null);
+        });
+
+        panel.querySelectorAll('.type-chip').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                panel.querySelectorAll('.type-chip').forEach((b) => b.classList.remove('active'));
+                btn.classList.add('active');
+                const t = btn.getAttribute('data-type');
+                draftState.type = t;
+                const d = TYPE_DEFAULTS[t];
+                if (d) {
+                    document.getElementById('inp-target-alt').value = d.altitude;
+                    document.getElementById('inp-target-speed').value = d.speed;
+                }
+            });
+        });
+
+        document.getElementById('btn-create-confirm').addEventListener('click', () => {
+            const idVal = document.getElementById('inp-target-id').value.trim() || nextId;
+            const countVal = Math.max(1, parseInt(document.getElementById('inp-target-count').value, 10) || 1);
+            const headingVal = global.MathPhysics.normalizeHeading(parseFloat(document.getElementById('inp-target-heading').value) || 0);
+            const altVal = Math.max(0, parseInt(document.getElementById('inp-target-alt').value, 10) || 0);
+            const speedVal = Math.max(0, parseInt(document.getElementById('inp-target-speed').value, 10) || 0);
+
+            const now = Date.now();
+            const detectedStr = new Intl.DateTimeFormat('uk-UA', {
+                timeZone: 'Europe/Kyiv',
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+                hour12: false
+            }).format(new Date(now));
+
+            const newTarget = {
+                id: idVal.startsWith('№') ? idVal : `№${idVal}`,
+                type: draftState.type,
+                count: countVal,
+                lat: startLngLat.lat,
+                lng: startLngLat.lng,
+                origin: [startLngLat.lng, startLngLat.lat],
+                waypoints: [[startLngLat.lng, startLngLat.lat]],
+                speed: speedVal,
+                heading: headingVal,
+                altitude: altVal,
+                status: 'active',
+                updatedAt: now,
+                detectedAt: detectedStr
+            };
+
+            if (global.TargetsRenderer) {
+                global.TargetsRenderer.addTarget(newTarget);
+            }
+
+            clearDraft();
+            setActiveTool(null);
+            renderScoreboard();
+        });
+    }
+
+    /**
+     * Відкриває інспектор для редагування активної цілі в польоті
+     */
+    function openEditInspector(targetId) {
+        if (!isOperatorPage || !global.TargetsRenderer) return;
+        const target = global.TargetsRenderer.getTargetById(targetId);
+        if (!target) return;
+
+        selectedTargetId = targetId;
+        global.TargetsRenderer.setSelectedTarget(targetId);
+
+        const panel = document.getElementById('operator-inspector');
+        if (!panel) return;
+
+        const currentPos = global.MathPhysics.calculateCurrentPosition(target, Date.now());
+        const typeLabel = TYPE_DEFAULTS[target.type] ? TYPE_DEFAULTS[target.type].label : target.type;
+
+        panel.innerHTML = `
+            <div class="inspector-header">
+                <span class="inspector-title">Управління ціллю ${target.id}</span>
+                <button type="button" class="inspector-close" id="btn-inspector-close" aria-label="Закрити">&times;</button>
+            </div>
+            <div class="inspector-body">
+                <div class="form-hint mono">
+                    Тип: <strong>${typeLabel}</strong> • Склад: <strong>${target.count || 1}</strong><br>
+                    Поз: ${currentPos[1].toFixed(4)}° N, ${currentPos[0].toFixed(4)}° E
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="form-row">
+                        <label for="edit-heading">Новий курс (°)</label>
+                        <input type="number" id="edit-heading" class="hud-input mono" min="0" max="359" value="${Math.round(target.heading)}">
+                    </div>
+                    <div class="form-row">
+                        <label for="edit-speed">Швидкість (км/год)</label>
+                        <input type="number" id="edit-speed" class="hud-input mono" min="0" step="5" value="${target.speed}">
+                    </div>
+                </div>
+
+                <div class="form-grid-2">
+                    <div class="form-row">
+                        <label for="edit-alt">Висота (м)</label>
+                        <input type="number" id="edit-alt" class="hud-input mono" min="0" step="50" value="${target.altitude}">
+                    </div>
+                    <div class="form-row">
+                        <label for="edit-count">Склад</label>
+                        <input type="number" id="edit-count" class="hud-input mono" min="1" max="50" value="${target.count || 1}">
+                    </div>
+                </div>
+
+                <div class="form-row">
+                    <label for="edit-status">Статус цілі</label>
+                    <select id="edit-status" class="hud-input">
+                        <option value="active" ${target.status === 'active' || !target.status ? 'selected' : ''}>${STATUS_LABELS.active}</option>
+                        <option value="priority" ${target.status === 'priority' ? 'selected' : ''}>${STATUS_LABELS.priority}</option>
+                        <option value="friendly" ${target.status === 'friendly' ? 'selected' : ''}>${STATUS_LABELS.friendly}</option>
+                        <option value="destroyed">Ціль знищена / втрачена</option>
+                    </select>
+                </div>
+
+                <div class="inspector-actions">
+                    <button type="button" class="tool-btn tool-btn--active" id="btn-edit-apply">Застосувати зміни</button>
+                    <button type="button" class="tool-btn tool-btn--danger" id="btn-edit-delete">Видалити ціль</button>
+                </div>
+            </div>
+        `;
+
+        panel.classList.remove('hidden');
+
+        document.getElementById('btn-inspector-close').addEventListener('click', closeInspector);
+
+        document.getElementById('btn-edit-apply').addEventListener('click', () => {
+            const newStatus = document.getElementById('edit-status').value;
+            if (newStatus === 'destroyed') {
+                console.log(`[ЛОГ] ${new Date().toISOString()} — Ціль ${target.id} знищена / втрачена.`);
+                global.TargetsRenderer.removeTarget(target.id);
+                closeInspector();
+                renderScoreboard();
+                return;
+            }
+
+            const newHeading = global.MathPhysics.normalizeHeading(parseFloat(document.getElementById('edit-heading').value) || 0);
+            const newSpeed = Math.max(0, parseInt(document.getElementById('edit-speed').value, 10) || 0);
+            const newAlt = Math.max(0, parseInt(document.getElementById('edit-alt').value, 10) || 0);
+            const newCount = Math.max(1, parseInt(document.getElementById('edit-count').value, 10) || 1);
+
+            global.TargetsRenderer.updateTargetWithWaypoint(target.id, {
+                heading: newHeading,
+                speed: newSpeed,
+                altitude: newAlt,
+                count: newCount,
+                status: newStatus
+            });
+
+            renderScoreboard();
+            openEditInspector(target.id);
+        });
+
+        document.getElementById('btn-edit-delete').addEventListener('click', () => {
+            global.TargetsRenderer.removeTarget(target.id);
+            closeInspector();
+            renderScoreboard();
+        });
+    }
+
+    /**
+     * Відображає / оновлює висувне «Табло характеристик цілей»
+     */
+    function renderScoreboard() {
+        const tbody = document.getElementById('scoreboard-tbody');
+        if (!tbody || !global.TargetsRenderer) return;
+
+        const now = Date.now();
+        let targets = global.TargetsRenderer.getTargets();
+        if (scoreboardFilter !== 'all') {
+            targets = targets.filter((t) => t.type === scoreboardFilter);
+        }
+
+        if (targets.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="8" class="scoreboard-empty">Немає активних цілей для відображення</td></tr>`;
+            return;
+        }
+
+        tbody.innerHTML = targets.map((t) => {
+            const pos = global.MathPhysics.calculateCurrentPosition(t, now);
+            const typeLabel = TYPE_DEFAULTS[t.type] ? TYPE_DEFAULTS[t.type].label : t.type;
+            const statusKey = t.status || 'active';
+            const statusText = statusKey === 'priority'
+                ? 'Пріоритет'
+                : statusKey === 'friendly'
+                    ? 'Свій'
+                    : 'Активна';
+            const isSelected = t.id === selectedTargetId ? 'selected' : '';
+
+            return `
+                <tr class="${isSelected}" data-target-id="${t.id}">
+                    <td class="mono"><strong>${t.id}</strong></td>
+                    <td>${typeLabel}</td>
+                    <td class="mono">${t.count || 1}</td>
+                    <td class="mono">${t.altitude}</td>
+                    <td class="mono">${t.speed}</td>
+                    <td class="mono">${Math.round(t.heading)}°</td>
+                    <td class="mono">${pos[1].toFixed(3)}°N ${pos[0].toFixed(3)}°E</td>
+                    <td><span class="status-pill status-pill--${statusKey}">${statusText}</span></td>
+                </tr>
+            `;
+        }).join('');
+
+        tbody.querySelectorAll('tr[data-target-id]').forEach((row) => {
+            row.addEventListener('click', () => {
+                const id = row.getAttribute('data-target-id');
+                const target = global.TargetsRenderer.getTargetById(id);
+                if (!target) return;
+                const pos = global.MathPhysics.calculateCurrentPosition(target, Date.now());
+                mapInstance.flyTo({ center: pos, zoom: Math.max(mapInstance.getZoom(), 7.5), duration: 750 });
+                openEditInspector(id);
+                renderScoreboard();
+            });
+        });
+    }
+
+    /**
+     * Перемикає видимість табло цілей
+     */
+    function toggleScoreboard() {
+        const panel = document.getElementById('targets-scoreboard');
+        const btn = document.getElementById('btn-toggle-scoreboard');
+        if (!panel) return;
+
+        const isHidden = panel.classList.toggle('hidden');
+        if (btn) btn.classList.toggle('tool-btn--selected', !isHidden);
+
+        if (!isHidden) {
+            renderScoreboard();
+            if (!scoreboardTimer) {
+                scoreboardTimer = setInterval(renderScoreboard, 1000);
+            }
+        } else if (scoreboardTimer) {
+            clearInterval(scoreboardTimer);
+            scoreboardTimer = null;
+        }
+    }
+
+    /**
+     * Ініціалізація модуля
      */
     function init(map) {
         mapInstance = map;
+        isOperatorPage = document.body.classList.contains('page-operator');
 
-        // Повторне відновлення іконок та шарів після кожного style.load (зміна теми)
         map.on('style.load', () => {
-            iconsLoaded = false;
-            ensureLayers(map);
+            ensureOverlayLayers(map);
+        });
+        if (map.isStyleLoaded()) {
+            ensureOverlayLayers(map);
+        }
+
+        // Обробка руху миші для лінійки та чернетки курсу
+        map.on('mousemove', (e) => {
+            if (activeTool === 'ruler' && rulerState.step === 1 && rulerState.pointA) {
+                renderRuler(rulerState.pointA, e.lngLat);
+            } else if (activeTool === 'add-target' && draftState.step === 1 && draftState.startLngLat) {
+                renderDraft(draftState.startLngLat, e.lngLat);
+            }
         });
 
-        if (map.isStyleLoaded()) {
-            ensureLayers(map);
+        // Обробка кліків по карті
+        map.on('click', (e) => {
+            if (activeTool === 'ruler') {
+                if (rulerState.step === 0 || rulerState.step === 2) {
+                    clearRuler();
+                    rulerState.step = 1;
+                    rulerState.pointA = e.lngLat;
+                    renderRuler(rulerState.pointA, null);
+                } else if (rulerState.step === 1) {
+                    rulerState.step = 2;
+                    rulerState.pointB = e.lngLat;
+                    renderRuler(rulerState.pointA, rulerState.pointB);
+                }
+                return;
+            }
+
+            if (activeTool === 'add-target' && isOperatorPage) {
+                if (draftState.step === 0) {
+                    draftState.step = 1;
+                    draftState.startLngLat = e.lngLat;
+                    renderDraft(draftState.startLngLat, null);
+                    openCreateInspector(draftState.startLngLat, 0);
+                } else if (draftState.step === 1) {
+                    draftState.step = 2;
+                    draftState.endLngLat = e.lngLat;
+                    renderDraft(draftState.startLngLat, draftState.endLngLat);
+                }
+            }
+        });
+
+        // Кнопки верхнього HUD
+        const rulerBtn = document.getElementById('btn-ruler-toggle');
+        if (rulerBtn) {
+            rulerBtn.addEventListener('click', () => setActiveTool('ruler'));
         }
 
-        // Обробник кнопки «Формуляри: ВКЛ/ВИКЛ»
-        const labelsBtn = document.getElementById('labels-toggle');
-        if (labelsBtn) {
-            labelsBtn.addEventListener('click', () => {
-                setLabelsVisibility(!labelsVisible);
-            });
-        }
+        if (isOperatorPage) {
+            const addBtn = document.getElementById('btn-add-target');
+            if (addBtn) {
+                addBtn.addEventListener('click', () => setActiveTool('add-target'));
+            }
 
-        // Кнопки тестового сценарію на operator.html
-        const testBtn = document.getElementById('btn-run-test-scenario');
-        if (testBtn) {
-            testBtn.addEventListener('click', loadTestScenario);
-        }
+            const rulerSideBtn = document.getElementById('btn-ruler-sidebar');
+            if (rulerSideBtn) {
+                rulerSideBtn.addEventListener('click', () => setActiveTool('ruler'));
+            }
 
-        const clearBtn = document.getElementById('btn-clear-map');
-        if (clearBtn) {
-            clearBtn.addEventListener('click', clearTargets);
-        }
+            const scoreboardBtn = document.getElementById('btn-toggle-scoreboard');
+            if (scoreboardBtn) {
+                scoreboardBtn.addEventListener('click', toggleScoreboard);
+            }
 
-        startAnimationLoop();
+            const closeScoreboardBtn = document.getElementById('btn-close-scoreboard');
+            if (closeScoreboardBtn) {
+                closeScoreboardBtn.addEventListener('click', toggleScoreboard);
+            }
+
+            const filterSelect = document.getElementById('scoreboard-filter');
+            if (filterSelect) {
+                filterSelect.addEventListener('change', (e) => {
+                    scoreboardFilter = e.target.value;
+                    renderScoreboard();
+                });
+            }
+        }
     }
 
-    global.TargetsRenderer = {
+    global.OperatorControls = {
         init,
-        setTargets,
-        clearTargets,
-        loadTestScenario,
-        setLabelsVisibility
+        openEditInspector,
+        renderScoreboard,
+        setActiveTool,
+        isToolActive: () => activeTool !== null
     };
 })(window);
