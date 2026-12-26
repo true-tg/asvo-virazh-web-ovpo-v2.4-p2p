@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="uk" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>СИСТЕМА МОНІТОРИНГУ // Пульт оператора</title>
+
+    <!-- Google Fonts: Exo 2 & IBM Plex Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <!-- MapLibre GL JS CSS -->
+    <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+
+    <!-- Власна таблиця стилів -->
+    <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="page-operator">
+
+    <!-- Контейнер карти -->
+    <div id="map" role="application" aria-label="Інтерактивна карта пульта оператора"></div>
+
+    <!-- ВЕРХНЯ ПАНЕЛЬ (HEADER HUD) -->
+    <header class="hud-header hud-panel">
+        <div class="hud-brand">
+            <span class="brand-indicator" aria-hidden="true"></span>
+            <h1 class="hud-title">СИСТЕМА МОНІТОРИНГУ // НАВЧАЛЬНИЙ СТЕНД</h1>
+            <span class="mode-badge mode-badge--operator">ПУЛЬТ ОПЕРАТОРА</span>
+        </div>
+
+        <div class="hud-header-right">
+            <!-- Годинники реального часу -->
+            <div class="hud-clocks" aria-label="Поточний час">
+                <div class="clock-item">
+                    <span class="clock-label">Київ</span>
+                    <span class="clock-value" id="clock-kyiv">--:--:--</span>
+                </div>
+                <span class="clock-divider" aria-hidden="true"></span>
+                <div class="clock-item">
+                    <span class="clock-label">UTC</span>
+                    <span class="clock-value" id="clock-utc">--:--:--</span>
+                </div>
+            </div>
+
+            <!-- Статус P2P-з'єднання -->
+            <div class="p2p-status" title="Статус кімнати оператора">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>КІМНАТА НЕ СТВОРЕНА</span>
+            </div>
+
+            <!-- Перемикач теми -->
+            <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Перемкнути тему карти">
+                <span class="theme-icon" id="theme-toggle-icon"></span>
+                <span id="theme-toggle-label">Темна мапа</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- ЛІВА ПАНЕЛЬ ІНСТРУМЕНТІВ ОПЕРАТОРА -->
+    <aside class="operator-sidebar hud-panel" aria-label="Інструменти оператора">
+        <div class="sidebar-section-title">Панель керування</div>
+
+        <div class="tool-list">
+            <button type="button" class="tool-btn" disabled aria-disabled="true">
+                <span class="tool-btn-main">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 5v14M5 12h14"></path>
+                    </svg>
+                    <span>+ Додати ціль</span>
+                </span>
+                <span class="tool-stage-tag">Етап 2</span>
+            </button>
+
+            <button type="button" class="tool-btn" disabled aria-disabled="true">
+                <span class="tool-btn-main">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M2 12h20M12 2v20M4.93 4.93l14.14 14.14"></path>
+                    </svg>
+                    <span>Лінійка / Азимут</span>
+                </span>
+                <span class="tool-stage-tag">Етап 2</span>
+            </button>
+
+            <button type="button" class="tool-btn" disabled aria-disabled="true">
+                <span class="tool-btn-main">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                        <path d="M3 10h18M9 10v10"></path>
+                    </svg>
+                    <span>Табло цілей</span>
+                </span>
+                <span class="tool-stage-tag">Етап 2</span>
+            </button>
+
+            <button type="button" class="tool-btn" disabled aria-disabled="true">
+                <span class="tool-btn-main">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <circle cx="18" cy="5" r="3"></circle>
+                        <circle cx="6" cy="12" r="3"></circle>
+                        <circle cx="18" cy="19" r="3"></circle>
+                        <path d="M8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98"></path>
+                    </svg>
+                    <span>Створити P2P-кімнату</span>
+                </span>
+                <span class="tool-stage-tag">Етап 3</span>
+            </button>
+        </div>
+
+        <div class="sidebar-note">
+            Етап 1 активний: базова картографічна платформа та HUD готові. Функціонал цілей і P2P буде підключено на наступних етапах.
+        </div>
+    </aside>
+
+    <!-- НИЖНЯ ПАНЕЛЬ (FOOTER HUD) -->
+    <footer class="hud-footer hud-panel">
+        <div class="hud-footer-left">
+            <div class="telemetry-group">
+                <span class="telemetry-label">DEC</span>
+                <span id="coords-dec">48.5000° N, 31.4000° E</span>
+            </div>
+            <span class="telemetry-divider telemetry-dms" aria-hidden="true"></span>
+            <div class="telemetry-group telemetry-dms">
+                <span class="telemetry-label">DMS</span>
+                <span id="coords-dms">48°30'00.0" N, 031°24'00.0" E</span>
+            </div>
+        </div>
+
+        <div class="hud-footer-center">
+            <div class="telemetry-group">
+                <span class="telemetry-label">ZOOM</span>
+                <span id="map-zoom">5.80</span>
+            </div>
+        </div>
+
+        <div class="hud-footer-right">
+            <div class="hud-attribution">
+                Картографічні дані: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>,
+                стиль © <a href="https://openfreemap.org/" target="_blank" rel="noopener noreferrer">OpenFreeMap</a>
+            </div>
+        </div>
+    </footer>
+
+    <!-- MapLibre GL JS -->
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+    <!-- Спільний модуль системи -->
+    <script src="js/map-core.js"></script>
+</body>
+</html>
